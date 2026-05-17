@@ -1,7 +1,7 @@
-use std::{collections::HashMap, path};
-use std::path::PathBuf;
+use std::{collections::HashMap, path, fs::File};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use clap::Parser;
-use std::fs;
 use walkdir::{DirEntry, WalkDir};
 
 /// CLI tool for finding duplicate files in a directory.
@@ -17,6 +17,22 @@ struct Args {
 
     #[arg(short, long, default_value = "false")]
     skip_unauthorized: bool,
+}
+
+fn hash_file(path: &Path) -> io::Result<blake3::Hash> {
+    let mut file = File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0; 8192]; // 8KB buffer chunk
+
+    loop {
+        let bytes_read = file.read(&mut buffer)?;
+        if bytes_read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..bytes_read]);
+    }
+
+    Ok(hasher.finalize())
 }
 
 fn main() -> std::io::Result<()> {
@@ -56,10 +72,24 @@ fn main() -> std::io::Result<()> {
     for (size, paths) in files_by_size {
         if paths.len() > 1 && size > 0 {
             println!("\nFound {} files with size {} bytes:", paths.len(), size);
+
+            let mut hash_map: HashMap<blake3::Hash, Vec<PathBuf>> = HashMap::new();
+
             for path in paths {
                 println!(" - {:?}", path);
+                let hash = hash_file(&path)?;
+                //println!("   Hash: {}", hash);
+                hash_map.entry(hash).or_insert(Vec::new()).push(path);
             }
-            // THIS is where you would call your hashing function in the next step!
+
+            for (hash, duplicate_paths) in hash_map {
+                if duplicate_paths.len() > 1 {
+                    println!("\n[DUPLICATES FOUND] Hash: {}", hash);
+                    for path in duplicate_paths {
+                        println!("  -> {}", path.display());
+                    }
+                }
+            }
         }
     }   
 
